@@ -32,7 +32,7 @@ if [[ ! -f "$appimage" ]]; then
 fi
 
 cache_root=${XDG_CACHE_HOME:-${HOME:?HOME is required}/.cache}
-plugin="$cache_root/tauri/linuxdeploy-plugin-appimage.AppImage"
+plugin="$cache_root/tauri/linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage"
 if [[ ! -x "$plugin" ]]; then
   echo "Tauri's cached AppImage packaging plugin was not found: $plugin" >&2
   exit 1
