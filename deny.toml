@@ -10,8 +10,9 @@ targets = [
 [advisories]
 unsound = "all"
 ignore = [
-  { id = "RUSTSEC-2024-0429", reason = "Transitive Tauri GTK3 glib iterator API that Yhtua does not call; no compatible replacement is available" },
-  { id = "RUSTSEC-2024-0370", reason = "Transitive through Tauri's GTK3 bindings; not used by Yhtua production code" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant was merged into zbus 6; reached through zbus 5 under the Secret Service keyring store, which has no zbus 6 release. Revisit on every update" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained for the same reason as RUSTSEC-2026-0370. Revisit on every update" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained for the same reason as RUSTSEC-2026-0370. Revisit on every update" },
 ]
 
 [licenses]

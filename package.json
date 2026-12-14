@@ -34,30 +34,30 @@
   "dependencies": {
     "@headlessui/vue": "^1.7.23",
     "@heroicons/vue": "^2.2.0",
-    "@tauri-apps/api": "^2.12.1",
-    "@tauri-apps/plugin-clipboard-manager": "^2.4.1",
-    "@tauri-apps/plugin-dialog": "^2.8.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@yhtua/domain": "workspace:*",
-    "nuxt": "~4.5.2",
-    "otpauth": "^9.5.2",
-    "vue": "^3.5.43",
-    "zod": "^4.6.5",
-    "zustand": "^5.0.15"
+    "nuxt": "^4.7.1",
+    "otpauth": "^9.6.0",
+    "vue": "^3.5.47",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.3",
-    "@tauri-apps/cli": "^2.12.1",
-    "@vitejs/plugin-vue": "^6.0.9",
-    "@vue/test-utils": "^2.5.1",
-    "jsdom": "^30.1.2",
-    "lefthook": "^2.1.17",
-    "oxfmt": "^0.72.0",
-    "oxlint": "^1.87.0",
-    "postcss": "^8.5.29",
-    "tailwindcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vue/test-utils": "^2.6.0",
+    "jsdom": "^31.3.0",
+    "lefthook": "^2.3.3",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.3",
-    "vue-tsc": "^3.3.12"
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.1"
   },
   "overrides": {
     "@babel/core": "^7.29.7",
@@ -67,8 +67,11 @@
     "@babel/traverse": "^7.29.0",
     "@babel/types": "^7.29.0",
     "brace-expansion": "5.0.12",
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
     "defu": "^6.1.7",
     "esbuild": "^0.28.1",
+    "glob": "^14.0.9",
     "launch-editor": "^2.14.1",
     "lodash": "^4.18.1",
     "minimatch": "^5.1.7",
@@ -80,12 +83,12 @@
     "shell-quote": "^1.12.0",
     "simple-git": "^4.0.2",
     "svgo": "^4.1.0",
-    "tar": "^7.5.22",
+    "tar": "^8.1.8",
     "vite": "^8.2.0"
   },
   "engines": {
     "bun": ">=1.4.0",
-    "node": ">=22.12.0"
+    "node": "^22.22.3 || ^24.15.0 || >=26.0.0"
   },
   "packageManager": "bun@1.4.3"
 }
