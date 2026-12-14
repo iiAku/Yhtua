@@ -4,6 +4,10 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed "Secure credential storage is unavailable" persisting on Linux until the app was relaunched, after the keyring service crashed or restarted. Yhtua now opens a new Secret Service session and retries once, and a keyring that was unreachable at first use is tried again instead of staying unavailable.
+
 ## [2.9.0] - 2026-10-07
 
 ### Fixed

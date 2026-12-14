@@ -37,4 +37,11 @@ tauri-plugin-clipboard-manager = "2.4.1"
 zeroize.workspace = true
 atomic-write-file = "0.3.1"
 
+keyring-core = "1.0.0"
+
+# The keyring facade connects to Secret Service once per process, so Linux uses the store directly.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
 keyring = "4.2.0"

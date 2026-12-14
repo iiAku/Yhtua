@@ -1,9 +1,12 @@
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use keyring::{Entry, Error as KeyringError};
+use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use thiserror::Error;
 use yhtua_crypto::{
@@ -159,24 +162,89 @@ fn decode_legacy_fallback_credentials(encrypted: &str) -> Option<LegacyFallbackC
     }
 }
 
-fn keyring_entry(service: &str, name: &str) -> Result<Entry, CryptoError> {
-    Entry::new(service, name).map_err(|error| {
-        log::warn!("Unable to create an OS credential entry: {error}");
-        CryptoError::Keychain
-    })
-}
-
 trait CredentialBackend {
     fn get(&self, service: &str, name: &str) -> Result<Option<Zeroizing<String>>, CryptoError>;
     fn set(&self, service: &str, name: &str, value: &str) -> Result<(), CryptoError>;
     fn delete(&self, service: &str, name: &str) -> Result<(), CryptoError>;
 }
 
-struct OsCredentialBackend;
+type Connect = fn() -> keyring_core::Result<Arc<CredentialStore>>;
 
-impl CredentialBackend for OsCredentialBackend {
+struct OsCredentialBackend<C = Connect> {
+    connect: C,
+    store: Mutex<Option<Arc<CredentialStore>>>,
+}
+
+static OS_CREDENTIALS: OsCredentialBackend = OsCredentialBackend::new(connect_os_store);
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn connect_os_store() -> keyring_core::Result<Arc<CredentialStore>> {
+    let store: Arc<CredentialStore> = zbus_secret_service_keyring_store::Store::new()?;
+    Ok(store)
+}
+
+/// These stores hold no connection, so the facade's one-time setup is enough.
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn connect_os_store() -> keyring_core::Result<Arc<CredentialStore>> {
+    if keyring::Entry::store_status().is_err() {
+        return Err(KeyringError::NoDefaultStore);
+    }
+    keyring_core::get_default_store().ok_or(KeyringError::NoDefaultStore)
+}
+
+impl<C: Fn() -> keyring_core::Result<Arc<CredentialStore>>> OsCredentialBackend<C> {
+    const fn new(connect: C) -> Self {
+        Self {
+            connect,
+            store: Mutex::new(None),
+        }
+    }
+
+    /// Returns the cached store unless it is the `failed` one, so callers that
+    /// fail together open one new session between them.
+    fn store(
+        &self,
+        failed: Option<&Arc<CredentialStore>>,
+    ) -> keyring_core::Result<Arc<CredentialStore>> {
+        let mut cached = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(store) = cached.as_ref()
+            && !failed.is_some_and(|failed| Arc::ptr_eq(failed, store))
+        {
+            return Ok(Arc::clone(store));
+        }
+        let store = (self.connect)()?;
+        *cached = Some(Arc::clone(&store));
+        Ok(store)
+    }
+
+    /// A Secret Service session dies with its daemon, so on Linux a platform
+    /// failure earns exactly one retry on a fresh connection.
+    fn with_entry<T>(
+        &self,
+        service: &str,
+        name: &str,
+        operation: impl Fn(&Entry) -> keyring_core::Result<T>,
+    ) -> keyring_core::Result<T> {
+        let run = |store: &CredentialStore| operation(&store.build(service, name, None)?);
+        let store = self.store(None)?;
+        match run(store.as_ref()) {
+            // Elsewhere a platform failure may be a cancelled prompt: never ask twice.
+            Err(KeyringError::PlatformFailure(error))
+                if cfg!(all(unix, not(target_os = "macos"))) =>
+            {
+                log::warn!("Reconnecting to the OS credential store: {error}");
+                run(self.store(Some(&store))?.as_ref())
+            }
+            outcome => outcome,
+        }
+    }
+}
+
+impl<C: Fn() -> keyring_core::Result<Arc<CredentialStore>>> CredentialBackend
+    for OsCredentialBackend<C>
+{
     fn get(&self, service: &str, name: &str) -> Result<Option<Zeroizing<String>>, CryptoError> {
-        match keyring_entry(service, name)?.get_password() {
+        match self.with_entry(service, name, Entry::get_password) {
             Ok(value) => Ok(Some(Zeroizing::new(value))),
             Err(KeyringError::NoEntry) => Ok(None),
             Err(error) => {
@@ -187,15 +255,15 @@ impl CredentialBackend for OsCredentialBackend {
     }
 
     fn set(&self, service: &str, name: &str, value: &str) -> Result<(), CryptoError> {
-        let entry = keyring_entry(service, name)?;
-        entry.set_password(value).map_err(|error| {
-            log::warn!("Unable to write an OS credential: {error}");
-            CryptoError::Keychain
-        })
+        self.with_entry(service, name, |entry| entry.set_password(value))
+            .map_err(|error| {
+                log::warn!("Unable to write an OS credential: {error}");
+                CryptoError::Keychain
+            })
     }
 
     fn delete(&self, service: &str, name: &str) -> Result<(), CryptoError> {
-        match keyring_entry(service, name)?.delete_credential() {
+        match self.with_entry(service, name, Entry::delete_credential) {
             Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
             Err(error) => {
                 log::warn!("Unable to delete an OS credential: {error}");
@@ -273,11 +341,11 @@ fn get_credential_with<B: CredentialBackend>(
 }
 
 fn get_credential(name: &str) -> Result<Option<Zeroizing<String>>, CryptoError> {
-    get_credential_with(&OsCredentialBackend, name)
+    get_credential_with(&OS_CREDENTIALS, name)
 }
 
 fn store_credential(name: &str, value: &str) -> Result<(), CryptoError> {
-    OsCredentialBackend.set(KEYCHAIN_SERVICE, name, value)
+    OS_CREDENTIALS.set(KEYCHAIN_SERVICE, name, value)
 }
 
 fn store_credential_if_missing_with<B: CredentialBackend>(
@@ -297,7 +365,7 @@ fn has_credential(name: &str) -> Result<bool, CryptoError> {
 
 fn delete_credential(name: &str) -> Result<(), CryptoError> {
     for service in [KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_SERVICE] {
-        OsCredentialBackend.delete(service, name)?;
+        OS_CREDENTIALS.delete(service, name)?;
     }
     Ok(())
 }
@@ -376,7 +444,7 @@ fn legacy_fallback_holds_encryption_key() -> bool {
 fn reset_encryption_key_blocking() -> Result<(), CryptoError> {
     let key = Zeroizing::new(random_bytes::<KEY_LEN>()?);
     let encoded = Zeroizing::new(BASE64.encode(key.as_ref()));
-    rotate_encryption_key_with(&OsCredentialBackend, &encoded)
+    rotate_encryption_key_with(&OS_CREDENTIALS, &encoded)
 }
 
 fn encrypt_with_keychain_key_blocking(plaintext: String) -> Result<String, CryptoError> {
@@ -478,7 +546,7 @@ fn migrate_legacy_frontend_credentials_blocking(
         (KEYCHAIN_SYNC_PATH, sync_path.as_deref()),
     ] {
         if let Some(value) = value {
-            store_credential_if_missing_with(&OsCredentialBackend, name, value)?;
+            store_credential_if_missing_with(&OS_CREDENTIALS, name, value)?;
         }
     }
     Ok(())
@@ -688,6 +756,264 @@ mod tests {
                 .remove(&(service.to_owned(), name.to_owned()));
             Ok(())
         }
+    }
+
+    use keyring_core::api::{Credential, CredentialApi, CredentialStoreApi};
+    use std::any::Any;
+    use std::sync::{Barrier, Mutex};
+
+    /// A Secret Service daemon: a session opened before its last restart is dead.
+    #[derive(Default)]
+    struct Daemon {
+        state: Mutex<DaemonState>,
+    }
+
+    #[derive(Default)]
+    struct DaemonState {
+        secrets: HashMap<(String, String), Vec<u8>>,
+        restarts: usize,
+        connects: usize,
+        down: bool,
+        failing_reads: bool,
+        dismisses_unlock: bool,
+        unlock_prompts: usize,
+        /// Holds dead-session reads until this many of them are in flight.
+        dead_reads: Option<Arc<Barrier>>,
+    }
+
+    impl Daemon {
+        fn holding_an_encryption_key(value: &str) -> Arc<Self> {
+            let daemon = Arc::new(Self::default());
+            daemon.state.lock().expect("state").secrets.insert(
+                (KEYCHAIN_SERVICE.to_owned(), KEYCHAIN_KEY_NAME.to_owned()),
+                value.as_bytes().to_vec(),
+            );
+            daemon
+        }
+
+        fn restart(&self) {
+            self.state.lock().expect("state").restarts += 1;
+        }
+
+        fn set_down(&self, down: bool) {
+            self.state.lock().expect("state").down = down;
+        }
+
+        fn fail_every_read(&self) {
+            self.state.lock().expect("state").failing_reads = true;
+        }
+
+        fn dismiss_unlock_prompts(&self) {
+            self.state.lock().expect("state").dismisses_unlock = true;
+        }
+
+        fn unlock_prompts(&self) -> usize {
+            self.state.lock().expect("state").unlock_prompts
+        }
+
+        fn hold_dead_reads_until(&self, in_flight: usize) {
+            self.state.lock().expect("state").dead_reads = Some(Arc::new(Barrier::new(in_flight)));
+        }
+
+        fn connects(&self) -> usize {
+            self.state.lock().expect("state").connects
+        }
+
+        fn connector(
+            self: &Arc<Self>,
+        ) -> impl Fn() -> keyring_core::Result<Arc<CredentialStore>> + use<> {
+            let daemon = Arc::clone(self);
+            move || {
+                let mut state = daemon.state.lock().expect("state");
+                state.connects += 1;
+                if state.down {
+                    return Err(KeyringError::PlatformFailure("ServiceUnknown".into()));
+                }
+                let store: Arc<CredentialStore> = Arc::new(Session {
+                    daemon: Arc::clone(&daemon),
+                    opened_after: state.restarts,
+                });
+                Ok(store)
+            }
+        }
+    }
+
+    struct Session {
+        daemon: Arc<Daemon>,
+        opened_after: usize,
+    }
+
+    impl CredentialStoreApi for Session {
+        fn vendor(&self) -> String {
+            "fake".to_owned()
+        }
+
+        fn id(&self) -> String {
+            "fake".to_owned()
+        }
+
+        fn build(
+            &self,
+            service: &str,
+            user: &str,
+            _: Option<&HashMap<&str, &str>>,
+        ) -> keyring_core::Result<Entry> {
+            Ok(Entry::new_with_credential(Arc::new(Item {
+                daemon: Arc::clone(&self.daemon),
+                opened_after: self.opened_after,
+                key: (service.to_owned(), user.to_owned()),
+            })))
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    struct Item {
+        daemon: Arc<Daemon>,
+        opened_after: usize,
+        key: (String, String),
+    }
+
+    impl Item {
+        fn live_state(&self) -> keyring_core::Result<std::sync::MutexGuard<'_, DaemonState>> {
+            let state = self.daemon.state.lock().expect("state");
+            if state.restarts != self.opened_after {
+                let barrier = state.dead_reads.clone();
+                drop(state);
+                if let Some(barrier) = barrier {
+                    barrier.wait();
+                }
+                return Err(KeyringError::PlatformFailure("NoSession".into()));
+            }
+            Ok(state)
+        }
+    }
+
+    impl CredentialApi for Item {
+        fn set_secret(&self, secret: &[u8]) -> keyring_core::Result<()> {
+            self.live_state()?
+                .secrets
+                .insert(self.key.clone(), secret.to_vec());
+            Ok(())
+        }
+
+        fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+            let mut state = self.live_state()?;
+            if state.dismisses_unlock {
+                state.unlock_prompts += 1;
+                return Err(KeyringError::NoStorageAccess("prompt dismissed".into()));
+            }
+            if state.failing_reads {
+                return Err(KeyringError::PlatformFailure("NoReply".into()));
+            }
+            state
+                .secrets
+                .get(&self.key)
+                .cloned()
+                .ok_or(KeyringError::NoEntry)
+        }
+
+        fn delete_credential(&self) -> keyring_core::Result<()> {
+            self.live_state()?
+                .secrets
+                .remove(&self.key)
+                .map(drop)
+                .ok_or(KeyringError::NoEntry)
+        }
+
+        fn get_credential(&self) -> keyring_core::Result<Option<Arc<Credential>>> {
+            Ok(None)
+        }
+
+        fn get_specifiers(&self) -> Option<(String, String)> {
+            Some(self.key.clone())
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    fn read_key<C: Fn() -> keyring_core::Result<Arc<CredentialStore>>>(
+        backend: &OsCredentialBackend<C>,
+    ) -> Result<Option<String>, CryptoError> {
+        Ok(get_credential_with(backend, KEYCHAIN_KEY_NAME)?.map(|value| value.to_string()))
+    }
+
+    #[test]
+    fn a_keyring_daemon_restart_does_not_require_restarting_the_app() {
+        let daemon = Daemon::holding_an_encryption_key("the-key");
+        let backend = OsCredentialBackend::new(daemon.connector());
+        assert_eq!(
+            read_key(&backend).expect("first read"),
+            Some("the-key".into())
+        );
+
+        daemon.restart();
+
+        assert_eq!(
+            read_key(&backend).expect("read after restart"),
+            Some("the-key".into())
+        );
+        assert_eq!(daemon.connects(), 2);
+    }
+
+    #[test]
+    fn a_daemon_that_is_down_at_first_use_is_reached_once_it_is_back() {
+        let daemon = Daemon::holding_an_encryption_key("the-key");
+        let backend = OsCredentialBackend::new(daemon.connector());
+        daemon.set_down(true);
+        assert!(matches!(read_key(&backend), Err(CryptoError::Keychain)));
+
+        daemon.set_down(false);
+
+        assert_eq!(
+            read_key(&backend).expect("read once back"),
+            Some("the-key".into())
+        );
+    }
+
+    #[test]
+    fn a_daemon_that_keeps_failing_is_reported_after_one_retry_not_as_a_missing_key() {
+        let daemon = Daemon::holding_an_encryption_key("the-key");
+        let backend = OsCredentialBackend::new(daemon.connector());
+        daemon.fail_every_read();
+
+        assert!(matches!(read_key(&backend), Err(CryptoError::Keychain)));
+        assert_eq!(daemon.connects(), 2);
+    }
+
+    #[test]
+    fn a_dismissed_unlock_prompt_is_not_asked_again() {
+        let daemon = Daemon::holding_an_encryption_key("the-key");
+        let backend = OsCredentialBackend::new(daemon.connector());
+        daemon.dismiss_unlock_prompts();
+
+        assert!(matches!(read_key(&backend), Err(CryptoError::Keychain)));
+        assert_eq!(daemon.unlock_prompts(), 1);
+        assert_eq!(daemon.connects(), 1);
+    }
+
+    #[test]
+    fn reads_that_fail_together_after_a_restart_share_one_new_session() {
+        let daemon = Daemon::holding_an_encryption_key("the-key");
+        let backend = OsCredentialBackend::new(daemon.connector());
+        read_key(&backend).expect("first read");
+        daemon.restart();
+        daemon.hold_dead_reads_until(2);
+
+        std::thread::scope(|scope| {
+            for read in [(), ()].map(|()| scope.spawn(|| read_key(&backend))) {
+                assert_eq!(
+                    read.join().expect("thread").expect("read"),
+                    Some("the-key".into())
+                );
+            }
+        });
+
+        assert_eq!(daemon.connects(), 2);
     }
 
     #[test]

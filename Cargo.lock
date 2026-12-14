@@ -5658,6 +5658,7 @@ dependencies = [
  "base64 0.23.1",
  "dirs",
  "keyring",
+ "keyring-core",
  "log",
  "serde",
  "serde_json",
@@ -5669,6 +5670,7 @@ dependencies = [
  "thiserror 2.0.21",
  "whoami",
  "yhtua-crypto",
+ "zbus-secret-service-keyring-store",
  "zeroize",
 ]
 
