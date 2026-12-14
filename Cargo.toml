@@ -6,7 +6,7 @@ members = ["src-tauri", "crates/yhtua-crypto"]
 exclude = ["src-tauri/fuzz"]
 
 [workspace.package]
-version = "2.9.0"
+version = "2.9.1"
 edition = "2024"
 rust-version = "1.99.0"
 license = "MIT"

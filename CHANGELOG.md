@@ -4,9 +4,20 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-14
+
 ### Fixed
 
 - Fixed "Secure credential storage is unavailable" persisting on Linux until the app was relaunched, after the keyring service crashed or restarted. Yhtua now opens a new Secret Service session and retries once, and a keyring that was unreachable at first use is tried again instead of staying unavailable.
+
+### Changed
+
+- Updated to Tauri 2.13, which moves the Linux build to newer GTK 3 bindings with the same system library requirements.
+
+### Build/Release
+
+- Updated JavaScript and Rust dependencies to clear the published advisories, including Nuxt 4.7.1, which ends the 4.5.x hold, and Astro 7.5. Building from source now needs Node 22.22.3, 24.15 or newer.
+- Patched `css-what`, `glob` and `tar` advisories in build and test tooling through overrides. The unmaintained `zvariant`, `zvariant_derive` and `zbus_names` crates under the Linux keyring store are ignored in `deny.toml` until it moves to their replacement.
 
 ## [2.9.0] - 2026-10-07
 
@@ -89,7 +100,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 - Added frozen installs, version consistency gates, RustSec/cargo-deny policy, SBOM/checksum preparation, and hardened automation.
 
-[Unreleased]: https://github.com/iiAku/Yhtua/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/iiAku/Yhtua/compare/v2.9.1...HEAD
+[2.9.1]: https://github.com/iiAku/Yhtua/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/iiAku/Yhtua/compare/v2.8.2...v2.9.0
 [2.8.2]: https://github.com/iiAku/Yhtua/compare/v2.8.1...v2.8.2
 [2.8.1]: https://github.com/iiAku/Yhtua/compare/549dfb95f7703d54678a9ca1cb1a96f5d8f08c41...v2.8.1

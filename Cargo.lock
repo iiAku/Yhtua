@@ -5172,7 +5172,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "yhtua"
-version = "2.9.0"
+version = "2.9.1"
 dependencies = [
  "atomic-write-file",
  "base64 0.23.1",
@@ -5196,7 +5196,7 @@ dependencies = [
 
 [[package]]
 name = "yhtua-crypto"
-version = "2.9.0"
+version = "2.9.1"
 dependencies = [
  "argon2",
  "base64 0.23.1",
